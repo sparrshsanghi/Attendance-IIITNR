@@ -153,7 +153,7 @@ def restore_supabase_session(session_state: Any, is_default_db: bool = True) -> 
     access_token = session_state.get("supa_access_token")
     refresh_token = session_state.get("supa_refresh_token")
 
-    if session_state.get("logged_in") and access_token:
+    if access_token and (session_state.get("logged_in") or session_state.get("_auth_in_progress")):
         try:
             if hasattr(client, "postgrest") and hasattr(client.postgrest, "auth"):
                 client.postgrest.auth(access_token)
@@ -327,6 +327,7 @@ def register_student_supabase(
     password: str,
     curriculum_version: str,
     selected_minor_stream: Optional[str] = None,
+    selected_subject_ids: Optional[List[str]] = None,
 ) -> Tuple[bool, Optional[Dict[str, Any]], str]:
     """
     Permanently registers a student in Supabase Auth + Supabase PostgreSQL (`students`,
@@ -466,6 +467,41 @@ def register_student_supabase(
             if is_connection_error(exc):
                 return False, None, f"Database connection failed while saving profile: {str(exc)}"
             return False, None, f"Failed to persist student profile in Supabase database: {str(exc)}"
+
+    if student_id and access_token and selected_subject_ids:
+        unique_opt_ids = list(dict.fromkeys([str(sid).strip() for sid in selected_subject_ids if str(sid).strip()]))
+        if unique_opt_ids:
+            try:
+                resolved_cid = class_id or _resolve_supabase_class_id(client, academic_year, branch, str(semester))
+                if resolved_cid:
+                    sub_rows = getattr(
+                        client.table("subjects").select("id,academic_class_id,is_active").eq("academic_class_id", resolved_cid).execute(),
+                        "data",
+                        None,
+                    ) or []
+                    valid_ids = {
+                        str(r.get("id"))
+                        for r in sub_rows
+                        if r.get("id") and bool(r.get("is_active", True))
+                    }
+                    payload = [
+                        {
+                            "student_id": student_id,
+                            "subject_id": sid,
+                            "academic_class_id": resolved_cid,
+                            "approval_status": "APPROVED",
+                        }
+                        for sid in unique_opt_ids
+                        if sid in valid_ids
+                    ]
+                    if payload:
+                        client.table("student_subjects").upsert(
+                            payload,
+                            on_conflict="student_id,subject_id,academic_class_id",
+                            ignore_duplicates=True,
+                        ).execute()
+            except Exception:
+                pass
 
     return True, {
         "id": student_id,
@@ -622,6 +658,51 @@ def register_faculty_supabase(
     }, "Faculty registration submitted! The account is PENDING administrator approval; selected subject assignments are APPROVED."
 
 
+def _enrich_faculty_assignments(client: Any, assignments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Ensures every assignment row has subject_code, subject_name, academic_year, branch, semester."""
+    if not assignments:
+        return []
+    rows = [dict(a) for a in assignments]
+    needs_sub = any(not r.get("subject_name") or r.get("subject_name") == r.get("subject_id") for r in rows)
+    needs_cls = any(not (r.get("academic_year") and r.get("branch") and r.get("semester")) for r in rows)
+
+    subject_map: Dict[str, Dict[str, Any]] = {}
+    if needs_sub:
+        try:
+            sub_res = client.table("subjects").select("*").execute()
+            for s in (getattr(sub_res, "data", None) or []):
+                subject_map[str(s.get("id"))] = s
+        except Exception:
+            pass
+
+    class_map: Dict[str, Dict[str, Any]] = {}
+    if needs_cls:
+        try:
+            ac_res = client.table("academic_classes").select("id,academic_year,branch,semester").execute()
+            for c in (getattr(ac_res, "data", None) or []):
+                class_map[str(c.get("id"))] = c
+        except Exception:
+            pass
+
+    for r in rows:
+        sub = subject_map.get(str(r.get("subject_id") or ""), {})
+        cls = class_map.get(str(r.get("academic_class_id") or ""), {})
+        if not r.get("subject_code"):
+            r["subject_code"] = sub.get("subject_code") or sub.get("code")
+        if not r.get("subject_name") or r.get("subject_name") == r.get("subject_id"):
+            r["subject_name"] = sub.get("subject_name") or sub.get("name") or r.get("subject_name") or "Unknown subject"
+        r.setdefault("subject_type", sub.get("subject_type") or "Theory")
+        r.setdefault("location", sub.get("location") or sub.get("room") or "")
+        r.setdefault("is_active", sub.get("is_active", True))
+        if not r.get("academic_year"):
+            r["academic_year"] = cls.get("academic_year") or sub.get("academic_year")
+        if not r.get("branch"):
+            r["branch"] = cls.get("branch") or sub.get("branch")
+        if not r.get("semester"):
+            r["semester"] = cls.get("semester") or sub.get("semester")
+    return rows
+
+
 def _fetch_profile_for_authenticated_user(client: Any, auth_uid: str, email_clean: str, user_meta: Dict[str, Any]) -> Tuple[bool, Optional[Dict[str, Any]], str]:
     """
     Fetches an existing profile from Supabase PostgreSQL ONLY (never auto-creates one during login).
@@ -634,6 +715,8 @@ def _fetch_profile_for_authenticated_user(client: Any, auth_uid: str, email_clea
         if isinstance(rdata, list) and rdata:
             rdata = rdata[0]
         if isinstance(rdata, dict) and rdata.get("found"):
+            if rdata.get("role") == "faculty":
+                rdata["assignments"] = _enrich_faculty_assignments(client, rdata.get("assignments") or [])
             return True, rdata, ""
         if isinstance(rdata, dict) and rdata.get("found") is False and not is_rpc_missing_error(Exception("")):
             # Also try direct queries in case profile exists by email/auth_user_id
@@ -713,7 +796,7 @@ def _fetch_profile_for_authenticated_user(client: Any, auth_uid: str, email_clea
                 "phone": fd.get("phone") or "",
                 "department": fd.get("department") or "CSE",
                 "approval_status": fd.get("approval_status") or "PENDING",
-                "assignments": assigns,
+                "assignments": _enrich_faculty_assignments(client, assigns),
             }, ""
 
         role_res = client.table("user_roles").select("role").eq("auth_user_id", auth_uid).limit(1).execute()
@@ -1040,6 +1123,72 @@ def sync_admin_assignment_status_supabase(
         raise RuntimeError(f"Supabase assignment approval update failed: {exc}") from exc
 
 
+def sync_admin_edit_assignment_supabase(
+    session_state: Any,
+    assignment_id: str,
+    academic_year: str,
+    branch: str,
+    semester: str,
+    subject_id: str,
+    section: Optional[str],
+    is_default_db: bool = True,
+) -> Optional[bool]:
+    if not is_supabase_enabled(is_default_db=is_default_db):
+        return None
+    client = restore_supabase_session(session_state, is_default_db=is_default_db) if session_state else create_supabase_client()
+    if client is None:
+        raise RuntimeError("Supabase client could not be initialized.")
+
+    access_token = session_state.get("supa_access_token") if session_state else None
+    if not access_token:
+        demo_key = session_state.get("demo_admin_key") if session_state else None
+        if not demo_key or session_state.get("role") != "admin":
+            raise RuntimeError("No authenticated Supabase Admin session or configured demo Admin capability is available.")
+        try:
+            response = client.rpc("demo_admin_edit_assignment", {
+                "p_demo_key": demo_key,
+                "p_assignment_id": assignment_id,
+                "p_academic_year": academic_year,
+                "p_branch": branch,
+                "p_semester": str(semester),
+                "p_subject_id": subject_id,
+                "p_section": section,
+            }).execute()
+            data = getattr(response, "data", None)
+            if isinstance(data, list) and data:
+                data = data[0]
+            if not isinstance(data, dict) or str(data.get("id")) != str(assignment_id):
+                raise RuntimeError("Demo Admin edit assignment RPC returned no confirmed row.")
+            return True
+        except Exception as exc:
+            raise RuntimeError(f"Supabase demo Admin assignment edit failed: {exc}") from exc
+
+    try:
+        admin_res = client.rpc("is_admin", {}).execute()
+        if getattr(admin_res, "data", None) is not True:
+            raise RuntimeError("The signed-in Supabase user is not recognized as an Admin.")
+        class_id = _resolve_supabase_class_id(client, academic_year, branch, str(semester))
+        if not class_id:
+            raise RuntimeError(f"Academic class ({academic_year} {branch} Sem {semester}) not found in Supabase.")
+        response = (
+            client.table("faculty_subjects")
+            .update({
+                "subject_id": subject_id,
+                "academic_class_id": class_id,
+                "section": section,
+            })
+            .eq("id", assignment_id)
+            .select("id")
+            .execute()
+        )
+        rows = getattr(response, "data", None) or []
+        if not rows:
+            raise RuntimeError("Supabase returned no confirmed updated assignment row.")
+        return True
+    except Exception as exc:
+        raise RuntimeError(f"Supabase assignment edit failed: {exc}") from exc
+
+
 def fetch_all_faculty_directory_supabase(
     session_state: Any,
     is_default_db: bool = True,
@@ -1125,6 +1274,7 @@ def get_authenticated_faculty_profile_supabase(
             return None
         if profile.get("role") != "faculty" or str(profile.get("id")) != str(faculty_id):
             raise RuntimeError("The authenticated Supabase profile does not match this faculty session.")
+        profile["assignments"] = _enrich_faculty_assignments(client, profile.get("assignments") or [])
         profile["found"] = True
         return profile
     except Exception as exc:

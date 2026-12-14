@@ -18,7 +18,7 @@ import numpy as np
 from cryptography.fernet import Fernet, InvalidToken
 
 
-PBKDF2_ITERATIONS = 260_000
+PBKDF2_ITERATIONS = 600_000
 KEY_FILE_PATH = os.path.join(
     os.path.dirname(os.path.dirname(__file__)), ".streamlit", "biometric.key"
 )
@@ -68,6 +68,17 @@ def verify_password(password: str, stored_hash: str) -> bool:
     # Legacy fallback for existing seeded accounts only
     legacy_hash = hashlib.sha256(password.encode("utf-8")).hexdigest()
     return hmac.compare_digest(legacy_hash, stored_hash)
+
+
+def needs_rehash(stored_hash: str) -> bool:
+    """Returns True if a stored password hash uses a legacy format or fewer iterations than current policy."""
+    if not stored_hash or not stored_hash.startswith("pbkdf2_sha256$"):
+        return True
+    try:
+        _, iter_str, _, _ = stored_hash.split("$", 3)
+        return int(iter_str) < PBKDF2_ITERATIONS
+    except Exception:
+        return True
 
 
 def _load_or_create_biometric_key() -> bytes:

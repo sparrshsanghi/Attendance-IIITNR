@@ -8,7 +8,7 @@ AttendEase - Faculty Registration & Multi-Subject Teaching Assignments
 """
 
 import streamlit as st
-from services.ui import apply_theme, hero, html
+from services.ui import apply_theme, esc, hero, html
 import backend
 
 st.set_page_config(
@@ -129,8 +129,8 @@ elif step == 2:
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
             <div>
                 <div style="font-size:11px; font-weight:700; color:#2E7D32; text-transform:uppercase;">Teaching Assignments For</div>
-                <div style="font-size:17px; font-weight:800; color:#1E382B;">{p_info.get('full_name')} ({p_info.get('employee_id')})</div>
-                <div style="font-size:12.5px; color:#4E6355;">{p_info.get('email')} • Dept: {p_info.get('department')}</div>
+                <div style="font-size:17px; font-weight:800; color:#1E382B;">{esc(p_info.get('full_name'))} ({esc(p_info.get('employee_id'))})</div>
+                <div style="font-size:12.5px; color:#4E6355;">{esc(p_info.get('email'))} • Dept: {esc(p_info.get('department'))}</div>
             </div>
             <span class="ae-metric-pill pill-amber">Initial Status: PENDING</span>
         </div>
@@ -323,8 +323,8 @@ elif step == 3:
         <div style="font-size:48px; margin-bottom:10px;">⏳</div>
         <h2 style="color:#1E382B !important; margin-bottom:8px;">Faculty Registration Submitted (PENDING Approval)</h2>
         <p style="font-size:14px; color:#4E6355; max-width:560px; margin:0 auto 16px auto;">
-            Your profile (<b>{summary.get('full_name', '')}</b>, Employee ID: <b>{summary.get('employee_id', '')}</b>) and
-            <b>{summary.get('assignments_count', 0)}</b> teaching assignment(s) have been saved with <b>PENDING</b> status.<br>
+            Your profile (<b>{esc(summary.get('full_name', ''))}</b>, Employee ID: <b>{esc(summary.get('employee_id', ''))}</b>) and
+            <b>{int(summary.get('assignments_count', 0))}</b> teaching assignment(s) have been saved with <b>PENDING</b> status.<br>
             Once the Administrator approves your account and subject assignments, you can start attendance sessions from your Faculty Dashboard.
         </p>
     </div>

@@ -13,10 +13,15 @@ from datetime import datetime, timezone
 import hashlib
 import hmac
 import io
+import logging
 import os
+import secrets
 import time
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
+
+logger = logging.getLogger("attendease.qr")
+_EPHEMERAL_QR_SECRET: Optional[str] = None
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageOps
@@ -31,16 +36,22 @@ STAGE3_COMPLETION_TTL_SECONDS = int(os.environ.get("ATTENDEASE_STAGE3_TTL", "300
 
 
 def _get_qr_secret() -> str:
+    global _EPHEMERAL_QR_SECRET
     env_sec = os.environ.get("ATTENDEASE_QR_SECRET", "").strip()
     if env_sec:
         return env_sec
     try:
         import streamlit as st
         if hasattr(st, "secrets") and "QR_SECRET_KEY" in st.secrets:
-            return str(st.secrets["QR_SECRET_KEY"]).strip()
-    except Exception:
-        pass
-    return "attendease_qr_hmac_secret_v2_2026"
+            sec = str(st.secrets["QR_SECRET_KEY"]).strip()
+            if sec:
+                return sec
+    except Exception as exc:
+        logger.debug("Could not read QR_SECRET_KEY from Streamlit secrets: %s", exc)
+    if _EPHEMERAL_QR_SECRET is None:
+        _EPHEMERAL_QR_SECRET = secrets.token_hex(32)
+        logger.warning("ATTENDEASE_QR_SECRET / QR_SECRET_KEY is not configured; using per-process ephemeral QR secret.")
+    return _EPHEMERAL_QR_SECRET
 
 
 def compute_session_token_hash(session_id: str, faculty_id: str, created_at_iso: str) -> str:
@@ -108,9 +119,13 @@ def _validate_session_and_eligibility(
         return False, None, "Invalid or inactive attendance session. Please scan the current class QR."
 
     now_dt = datetime.fromtimestamp(now_ts, tz=timezone.utc) if now_ts is not None else datetime.now(timezone.utc)
-    expiry_dt = _parse_iso_dt(matched_session.get("expiry_time"))
-    if expiry_dt is not None and now_dt > expiry_dt:
-        return False, matched_session, "This attendance session window has expired."
+    if "expiry_time" in matched_session:
+        raw_expiry = matched_session.get("expiry_time")
+        expiry_dt = _parse_iso_dt(raw_expiry)
+        if expiry_dt is None:
+            return False, matched_session, "Invalid or expired attendance session window."
+        if now_dt > expiry_dt:
+            return False, matched_session, "This attendance session window has expired."
 
     if student_profile is not None:
         sess_class_id = matched_session.get("academic_class_id")
@@ -286,7 +301,9 @@ def validate_scanned_token(
         current_time = int(now_ts if now_ts is not None else time.time())
         current_slot = current_time // interval
         elapsed_in_slot = current_time % interval
-        session_token_hash = str(matched_session.get("session_token_hash") or "")
+        session_token_hash = str(matched_session.get("session_token_hash") or "").strip()
+        if not session_token_hash:
+            return False, session_id, matched_session, "Session QR verification key is missing or invalid."
         secret = _get_qr_secret()
 
         # Allowed slots: current slot always, plus immediate previous slot ONLY within grace boundary

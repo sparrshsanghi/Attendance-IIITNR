@@ -8,7 +8,7 @@ import streamlit as st
 import services.ui as _ui_mod
 if not hasattr(_ui_mod, "clear_attendance_verification_state"):
     importlib.reload(_ui_mod)
-from services.ui import apply_theme, clear_attendance_verification_state, html
+from services.ui import apply_theme, clear_attendance_verification_state, esc, html
 import backend
 
 st.set_page_config(
@@ -247,59 +247,62 @@ with right_col:
             </div>
             """)
 
-        c_demo_stu, c_demo_fac = st.columns(2, gap="medium")
+        if not backend.is_supabase_active():
+            c_demo_stu, c_demo_fac = st.columns(2, gap="medium")
 
-        with c_demo_stu:
-            enrolled_students = backend.get_all_enrolled_students()
-            stu_options = {f"{s['name']} ({s['roll_no']})": s for s in enrolled_students[:10]}
-            chosen_stu_label = st.selectbox("Select Student Profile:", list(stu_options.keys()), key="sel_demo_stu")
-            sel_s = stu_options[chosen_stu_label]
+            with c_demo_stu:
+                enrolled_students = backend.get_all_enrolled_students()
+                stu_options = {f"{s['name']} ({s['roll_no']})": s for s in enrolled_students[:10]}
+                chosen_stu_label = st.selectbox("Select Student Profile:", list(stu_options.keys()), key="sel_demo_stu")
+                sel_s = stu_options[chosen_stu_label]
 
-            face_badge = "Face Enrolled ✅" if sel_s.get("face_enrolled") else "Needs Face Enrollment"
-            html(f"""
-            <div style="background:#FFFFFF; border:1px solid #DFE6DC; border-radius:18px; padding:14px; text-align:center; box-shadow:0 6px 18px rgba(30,56,43,0.04); margin-bottom:10px;">
-                <div style="font-size:28px; margin-bottom:4px;">🎓</div>
-                <div style="font-weight:700; font-size:14.5px; color:#162C21;">{sel_s['name']}</div>
-                <div style="font-size:11.5px; color:#69786E;">{sel_s.get('academic_year', '3rd Year')} {sel_s.get('branch', 'CSE')} • Sec {sel_s.get('section', 'A')}</div>
-                <div style="font-size:11px; color:#2E7D32; font-weight:600; margin-top:4px; background:#EBF2E9; border-radius:100px; padding:2px 8px; display:inline-block;">{face_badge}</div>
-            </div>
-            """)
+                face_badge = "Face Enrolled ✅" if sel_s.get("face_enrolled") else "Needs Face Enrollment"
+                html(f"""
+                <div style="background:#FFFFFF; border:1px solid #DFE6DC; border-radius:18px; padding:14px; text-align:center; box-shadow:0 6px 18px rgba(30,56,43,0.04); margin-bottom:10px;">
+                    <div style="font-size:28px; margin-bottom:4px;">🎓</div>
+                    <div style="font-weight:700; font-size:14.5px; color:#162C21;">{esc(sel_s['name'])}</div>
+                    <div style="font-size:11.5px; color:#69786E;">{esc(sel_s.get('academic_year', '3rd Year'))} {esc(sel_s.get('branch', 'CSE'))} • Sec {esc(sel_s.get('section', 'A'))}</div>
+                    <div style="font-size:11px; color:#2E7D32; font-weight:600; margin-top:4px; background:#EBF2E9; border-radius:100px; padding:2px 8px; display:inline-block;">{esc(face_badge)}</div>
+                </div>
+                """)
 
-            if st.button(f"Enter as {sel_s['name'].split()[0]} →", key="btn_demo_student", use_container_width=True):
-                clear_attendance_verification_state()
-                backend.sync_student_curriculum_subjects(sel_s["id"])
-                fresh_prof = backend.get_student_profile(sel_s["id"])
-                st.session_state["logged_in"] = True
-                st.session_state["role"] = "student"
-                st.session_state["user_id"] = sel_s["id"]
-                st.session_state["name"] = fresh_prof.get("name") or sel_s["name"]
-                st.session_state["email"] = fresh_prof.get("email") or sel_s["email"]
-                st.session_state["roll_no"] = fresh_prof.get("roll_no") or sel_s["roll_no"]
-                st.session_state["department"] = fresh_prof.get("department") or sel_s.get("department") or "CSE"
-                st.session_state["branch"] = fresh_prof.get("branch") or sel_s.get("branch") or "CSE"
-                st.session_state["academic_year"] = fresh_prof.get("academic_year") or sel_s.get("academic_year") or "3rd Year"
-                st.session_state["semester"] = str(fresh_prof.get("semester") or sel_s.get("semester") or "5")
-                st.session_state["section"] = fresh_prof.get("section") or sel_s.get("section") or "A"
-                st.switch_page("pages/student.py")
+                if st.button(f"Enter as {sel_s['name'].split()[0]} →", key="btn_demo_student", use_container_width=True):
+                    clear_attendance_verification_state()
+                    backend.sync_student_curriculum_subjects(sel_s["id"])
+                    fresh_prof = backend.get_student_profile(sel_s["id"])
+                    st.session_state["logged_in"] = True
+                    st.session_state["role"] = "student"
+                    st.session_state["user_id"] = sel_s["id"]
+                    st.session_state["name"] = fresh_prof.get("name") or sel_s["name"]
+                    st.session_state["email"] = fresh_prof.get("email") or sel_s["email"]
+                    st.session_state["roll_no"] = fresh_prof.get("roll_no") or sel_s["roll_no"]
+                    st.session_state["department"] = fresh_prof.get("department") or sel_s.get("department") or "CSE"
+                    st.session_state["branch"] = fresh_prof.get("branch") or sel_s.get("branch") or "CSE"
+                    st.session_state["academic_year"] = fresh_prof.get("academic_year") or sel_s.get("academic_year") or "3rd Year"
+                    st.session_state["semester"] = str(fresh_prof.get("semester") or sel_s.get("semester") or "5")
+                    st.session_state["section"] = fresh_prof.get("section") or sel_s.get("section") or "A"
+                    st.switch_page("pages/student.py")
 
-        with c_demo_fac:
-            html("""
-            <div style="background:#FFFFFF; border:1px solid #DFE6DC; border-radius:18px; padding:16px; text-align:center; box-shadow:0 6px 18px rgba(30,56,43,0.04); margin-bottom:10px;">
-                <div style="font-size:28px; margin-bottom:4px;">👨‍🏫</div>
-                <div style="font-weight:700; font-size:14.5px; color:#162C21;">Faculty Profile</div>
-                <div style="font-size:12px; color:#69786E;">Dr. Marcus Vance</div>
-                <div style="font-size:11px; color:#1E382B; font-weight:600; margin-top:4px; background:#E2EDE0; border-radius:100px; padding:2px 8px; display:inline-block;">APPROVED • CSE</div>
-            </div>
-            """)
+            with c_demo_fac:
+                html("""
+                <div style="background:#FFFFFF; border:1px solid #DFE6DC; border-radius:18px; padding:16px; text-align:center; box-shadow:0 6px 18px rgba(30,56,43,0.04); margin-bottom:10px;">
+                    <div style="font-size:28px; margin-bottom:4px;">👨‍🏫</div>
+                    <div style="font-weight:700; font-size:14.5px; color:#162C21;">Faculty Profile</div>
+                    <div style="font-size:12px; color:#69786E;">Dr. Marcus Vance</div>
+                    <div style="font-size:11px; color:#1E382B; font-weight:600; margin-top:4px; background:#E2EDE0; border-radius:100px; padding:2px 8px; display:inline-block;">APPROVED • CSE</div>
+                </div>
+                """)
 
-            if st.button("Enter as Faculty →", key="btn_demo_faculty", use_container_width=True):
-                st.session_state["logged_in"] = True
-                st.session_state["role"] = "faculty"
-                st.session_state["user_id"] = "fac_01"
-                st.session_state["name"] = "Dr. Marcus Vance"
-                st.session_state["email"] = "m.vance@university.edu"
-                st.session_state["department"] = "CSE"
-                st.switch_page("pages/faculty.py")
+                if st.button("Enter as Faculty →", key="btn_demo_faculty", use_container_width=True):
+                    st.session_state["logged_in"] = True
+                    st.session_state["role"] = "faculty"
+                    st.session_state["user_id"] = "fac_01"
+                    st.session_state["name"] = "Dr. Marcus Vance"
+                    st.session_state["email"] = "m.vance@university.edu"
+                    st.session_state["department"] = "CSE"
+                    st.switch_page("pages/faculty.py")
+        else:
+            st.info("Students and Faculty should sign in via **Account Login** or create an account in **Register Account**.")
 
         st.markdown("<div style='height:6px;'></div>", unsafe_allow_html=True)
         if backend.is_supabase_active():

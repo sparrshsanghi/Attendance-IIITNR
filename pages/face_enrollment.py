@@ -5,7 +5,7 @@ multi-frame YuNet face quality validation, SFace 128-D template generation, and 
 """
 
 import streamlit as st
-from services.ui import apply_theme, hero, sidebar, html
+from services.ui import apply_theme, esc, hero, sidebar, html
 import backend
 import services.face_service as face_service
 
@@ -37,7 +37,7 @@ sidebar("student", name, email)
 
 hero(
     f"Biometric Face Enrollment — {name}",
-    f"Roll No: <b>{roll_no}</b> • Enroll your 128-D encrypted facial template using multi-frame live capture.",
+    f"Roll No: {roll_no} • Enroll your 128-D encrypted facial template using multi-frame live capture.",
     "STEP 2 OF 2 • FACE REGISTRATION",
     "📸",
 )
@@ -190,11 +190,11 @@ with col_right:
             {status_pill}
         </div>
         <div style="font-size:13px; color:#4E6355; line-height:1.7;">
-            <b>Student:</b> {name}<br>
-            <b>Roll Number:</b> {roll_no}<br>
-            <b>Model Pipeline:</b> {face_status.get('model_version') or face_service.MODEL_VERSION}<br>
-            <b>Consent Status:</b> {face_status.get('consent_status', 'not_enrolled').replace('_', ' ').title()}<br>
-            <b>Enrolled At:</b> {face_status.get('enrolled_at') or 'Not yet enrolled'}<br>
+            <b>Student:</b> {esc(name)}<br>
+            <b>Roll Number:</b> {esc(roll_no)}<br>
+            <b>Model Pipeline:</b> {esc(face_status.get('model_version') or face_service.MODEL_VERSION)}<br>
+            <b>Consent Status:</b> {esc(str(face_status.get('consent_status', 'not_enrolled')).replace('_', ' ').title())}<br>
+            <b>Enrolled At:</b> {esc(face_status.get('enrolled_at') or 'Not yet enrolled')}<br>
             <b>Template Protection:</b> Fernet AES/HMAC Encrypted (Embeddings never exposed to UI)
         </div>
     </div>

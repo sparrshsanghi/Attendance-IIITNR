@@ -4,7 +4,13 @@ Provides reusable themes, components, cards, and custom CSS styling.
 """
 
 import html as html_lib
+from typing import Any
 import streamlit as st
+
+
+def esc(value: Any) -> str:
+    """Safely HTML-escapes dynamic values before interpolating into ui.html templates."""
+    return html_lib.escape("" if value is None else str(value), quote=True)
 
 
 def html(content: str):
@@ -62,6 +68,16 @@ def apply_theme():
         font-family: 'Playfair Display', Georgia, serif !important;
         color: var(--forest-dark) !important;
         letter-spacing: -0.02em;
+    }
+
+    .hero-banner-box h1, .hero-banner-box h1 span:first-child {
+        color: #FFFFFF !important;
+    }
+
+    [data-testid="stWidgetLabel"] label,
+    [data-testid="stWidgetLabel"] p,
+    [data-testid="stSidebarNavLink"] span {
+        color: var(--text-primary) !important;
     }
 
     /* Modern elevated cards */
@@ -179,12 +195,24 @@ def apply_theme():
     }
 
     .ae-metric-value {
-        font-size: 32px;
+        font-size: clamp(22px, 2.2vw, 32px);
         font-weight: 800;
         color: var(--forest-dark);
-        line-height: 1.1;
-        letter-spacing: -0.03em;
+        line-height: 1.15;
+        letter-spacing: -0.02em;
         margin-bottom: 4px;
+        word-break: normal;
+        overflow-wrap: break-word;
+    }
+
+    .ae-hero h1, .hero-banner-box h1 {
+        word-break: normal !important;
+        overflow-wrap: break-word !important;
+    }
+
+    button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [role="tab"]:focus-visible {
+        outline: 3px solid #2C4D3B !important;
+        outline-offset: 2px !important;
     }
 
     .ae-metric-label {
@@ -261,8 +289,8 @@ def apply_theme():
         background: #FFFFFF !important;
     }
 
-    /* Primary & Secondary Buttons */
-    .stButton > button, .stFormSubmitButton > button {
+    /* Primary, Download & Secondary Buttons */
+    .stButton > button, .stFormSubmitButton > button, .stDownloadButton > button {
         background: linear-gradient(135deg, #1E382B 0%, #2C4D3B 100%) !important;
         color: #FFFFFF !important;
         border: none !important;
@@ -282,7 +310,7 @@ def apply_theme():
         box-shadow: 0 2px 8px -2px rgba(30, 56, 43, 0.08) !important;
     }
 
-    .stButton > button:hover, .stFormSubmitButton > button:hover {
+    .stButton > button:hover, .stFormSubmitButton > button:hover, .stDownloadButton > button:hover {
         background: linear-gradient(135deg, #264737 0%, #355E48 100%) !important;
         transform: translateY(-1px) !important;
         box-shadow: 0 10px 22px -3px rgba(30, 56, 43, 0.28) !important;
@@ -294,8 +322,9 @@ def apply_theme():
         box-shadow: 0 4px 12px -2px rgba(30, 56, 43, 0.14) !important;
     }
 
-    /* Streamlit Tabs */
-    .stTabs [data-baseweb="tab-list"] {
+    /* Streamlit Tabs (supports both React Aria tabs in Streamlit >=1.68 and BaseWeb tabs) */
+    [role="tablist"],
+    [data-baseweb="tab-list"] {
         gap: 6px !important;
         background-color: var(--sage-soft) !important;
         padding: 5px !important;
@@ -304,21 +333,44 @@ def apply_theme():
         flex-wrap: wrap !important;
     }
 
-    .stTabs [data-baseweb="tab"] {
+    .react-aria-SelectionIndicator,
+    [data-baseweb="tab-highlight"] {
+        background-color: var(--forest-dark) !important;
+    }
+
+    [data-testid="stTab"],
+    [role="tab"],
+    [data-baseweb="tab"] {
         border-radius: 10px !important;
         padding: 8px 16px !important;
         font-weight: 700 !important;
         font-size: 13.5px !important;
-        color: var(--text-muted) !important;
         border: none !important;
         background: transparent !important;
+        color: #2C4D3B !important;
+        opacity: 1 !important;
         transition: all 0.2s ease !important;
     }
 
-    .stTabs [aria-selected="true"] {
+    [data-testid="stTab"] *,
+    [role="tab"] *,
+    [data-baseweb="tab"] * {
+        color: #2C4D3B !important;
+        opacity: 1 !important;
+    }
+
+    [data-testid="stTab"][aria-selected="true"],
+    [role="tab"][aria-selected="true"],
+    [data-baseweb="tab"][aria-selected="true"] {
         background-color: #FFFFFF !important;
         color: var(--forest-dark) !important;
         box-shadow: 0 4px 12px rgba(30, 56, 43, 0.08) !important;
+    }
+
+    [data-testid="stTab"][aria-selected="true"] *,
+    [role="tab"][aria-selected="true"] *,
+    [data-baseweb="tab"][aria-selected="true"] * {
+        color: var(--forest-dark) !important;
     }
 
     /* Profile & Subject Breakdown Cards */
@@ -439,9 +491,9 @@ def hero(title: str, subtitle: str, tag: str = "SMART ATTENDANCE", icon: str = "
     """Renders the top elevated hero banner."""
     html(f"""
     <div class="ae-hero">
-        <div class="ae-tag">{icon} {tag}</div>
-        <h1>{title}</h1>
-        <p>{subtitle}</p>
+        <div class="ae-tag">{esc(icon)} {esc(tag)}</div>
+        <h1>{esc(title)}</h1>
+        <p>{esc(subtitle)}</p>
     </div>
     """)
 
@@ -450,19 +502,19 @@ def metric_card(icon: str, label: str, value: str, subtext: str = "", pill: str 
     """Renders an elevated metric card."""
     pill_html = ""
     if pill:
-        pill_html = f'<div class="ae-metric-pill pill-{pill_type}">{pill}</div>'
+        pill_html = f'<div class="ae-metric-pill pill-{esc(pill_type)}">{esc(pill)}</div>'
 
-    sub_html = f'<div class="ae-metric-sub">{subtext}</div>' if subtext else ""
+    sub_html = f'<div class="ae-metric-sub">{esc(subtext)}</div>' if subtext else ""
 
     html(f"""
     <div class="ae-metric">
         <div class="ae-metric-top">
-            <div class="ae-metric-icon">{icon}</div>
+            <div class="ae-metric-icon">{esc(icon)}</div>
             {pill_html}
         </div>
         <div>
-            <div class="ae-metric-value">{value}</div>
-            <div class="ae-metric-label">{label}</div>
+            <div class="ae-metric-value">{esc(value)}</div>
+            <div class="ae-metric-label">{esc(label)}</div>
             {sub_html}
         </div>
     </div>
@@ -473,9 +525,9 @@ def empty_state(icon: str, title: str, subtitle: str):
     """Renders a cohesive empty state card in sage-green and white."""
     html(f"""
     <div class="ae-empty-box">
-        <div style="font-size:32px; margin-bottom:8px;">{icon}</div>
-        <div style="font-size:16px; font-weight:700; color:#1E382B; margin-bottom:4px;">{title}</div>
-        <div style="font-size:13.5px; color:#4E5E56; max-width:520px; margin:0 auto;">{subtitle}</div>
+        <div style="font-size:32px; margin-bottom:8px;">{esc(icon)}</div>
+        <div style="font-size:16px; font-weight:700; color:#1E382B; margin-bottom:4px;">{esc(title)}</div>
+        <div style="font-size:13.5px; color:#4E5E56; max-width:520px; margin:0 auto;">{esc(subtitle)}</div>
     </div>
     """)
 
@@ -630,7 +682,7 @@ def sidebar(role: str, name: str, user_email: str = ""):
             st.switch_page("app.py")
 
         html("""
-        <div style="text-align:center; margin-top:25px; font-size:11px; color:#9AA79E;">
-            AttendEase v2.4 • Smart Biometrics
+        <div style="text-align:center; margin-top:25px; font-size:11px; color:#5A6B60;">
+            AttendEase v3.2 • Smart Biometrics
         </div>
         """)

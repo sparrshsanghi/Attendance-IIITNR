@@ -78,9 +78,9 @@ class _MockTableQuery:
         self._limit = None
 
     def select(self, *_args, **_kwargs):
-        # In PostgREST, update(...).select(...) requests a representation of
-        # changed rows; it does not turn the operation into a SELECT.
-        if self._op != "update":
+        # In PostgREST, insert/update/upsert(...).select(...) requests a representation
+        # of changed rows; it does not turn the operation into a SELECT.
+        if self._op not in ("insert", "update", "upsert"):
             self._op = "select"
         return self
 
@@ -826,10 +826,18 @@ class PersistentAuthTests(unittest.TestCase):
         self.assertEqual(fac_login1["role"], "faculty")
         self.assertEqual(fac_login1["approval_status"], "PENDING")
         asg_id = self.store.tables["faculty_subjects"][0]["id"]
+        backend.st.session_state.update({
+            "logged_in": True,
+            "role": "faculty",
+            "user_id": fac_login1["id"],
+            "supa_access_token": fac_login1["supa_access_token"],
+            "supa_refresh_token": fac_login1["supa_refresh_token"],
+            "supabase": self.store.make_client(),
+        })
         # Pending faculty cannot start attendance
         ok_start_pending, _, _, pend_msg = backend.start_assignment_attendance_session(fac_login1["id"], asg_id)
         self.assertFalse(ok_start_pending)
-        self.assertIn("Supabase attendance is unavailable", pend_msg)
+        self.assertIn("PENDING", pend_msg)
 
         # Admin approves faculty & assignment -> persists in Supabase across another restart
         self._set_supabase_admin_session()
@@ -887,9 +895,10 @@ class PersistentAuthTests(unittest.TestCase):
         self.assertEqual(len(approved_list), 1)
         self.assertIsNone(approved_list[0]["section"])
         ok_start_app, sess, _, start_msg = backend.start_assignment_attendance_session(fac_login2["id"], asg_id)
-        self.assertFalse(ok_start_app)
-        self.assertIsNone(sess)
-        self.assertIn("atomic attendance persistence", start_msg)
+        self.assertTrue(ok_start_app, start_msg)
+        self.assertIsNotNone(sess)
+        self.assertEqual(len(self.store.tables["attendance_sessions"]), 1)
+        self.assertTrue(backend.end_faculty_session(sess["id"], actor_faculty_id=fac_login2["id"], actor_role="faculty"))
 
         # Rejection also round-trips through the authoritative Supabase profile.
         self._set_supabase_admin_session()

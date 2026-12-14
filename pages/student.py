@@ -13,6 +13,7 @@ if not hasattr(_ui_mod, "clear_attendance_verification_state"):
     importlib.reload(_ui_mod)
 from services.ui import (
     apply_theme,
+    esc,
     hero,
     metric_card,
     attendance_threshold_guard,
@@ -94,7 +95,7 @@ percentage = round((attended / total_held * 100), 1) if total_held > 0 else None
 
 hero(
     f"Welcome, {name} 👋",
-    f"Roll No: <b>{roll_no}</b> • <b>{academic_year} {branch}</b> (Sem {semester}, Section {section}) • Mandatory 75% compliance.",
+    f"Roll No: {roll_no} • {academic_year} {branch} (Sem {semester}, Section {section}) • Mandatory 75% compliance.",
     "STUDENT PORTAL",
     "🎓",
 )
@@ -180,16 +181,25 @@ with tab_checkin:
             </p>
         </div>
         """)
-        if st.button("🚀 Launch Demo Session (Quick Test)", type="primary"):
-            backend.reset_or_launch_demo_session()
+        if not backend.is_supabase_active():
+            if st.button("🚀 Launch Demo Session (Quick Test)", type="primary"):
+                backend.reset_or_launch_demo_session()
+                st.rerun()
+        if st.button("🔄 Check for Live Sessions", key="stu_refresh_sessions"):
             st.rerun()
 
     else:
-        session_options = {
-            f"{s['subject_name']} [{backend.format_section_label(s.get('section'))}] — {s.get('topic', 'Lecture')} ({s.get('faculty_name', 'Faculty')})": s
-            for s in active_sessions
-        }
-        selected_session_label = st.selectbox("Select Active Class Session:", list(session_options.keys()))
+        col_sel_sess, col_ref_sess = st.columns([4, 1])
+        with col_sel_sess:
+            session_options = {
+                f"{s['subject_name']} [{backend.format_section_label(s.get('section'))}] — {s.get('topic', 'Lecture')} ({s.get('faculty_name', 'Faculty')})": s
+                for s in active_sessions
+            }
+            selected_session_label = st.selectbox("Select Active Class Session:", list(session_options.keys()))
+        with col_ref_sess:
+            st.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
+            if st.button("🔄 Refresh", key="stu_refresh_active_sessions", use_container_width=True):
+                st.rerun()
         current_session = session_options[selected_session_label]
         sess_id = current_session["id"]
 
@@ -203,11 +213,11 @@ with tab_checkin:
             <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:12px;">
                 <div>
                     <div style="display:inline-flex; align-items:center; gap:6px; padding:3px 10px; background:#DDEBD9; border-radius:100px; font-size:11px; font-weight:700; color:#1E382B;">
-                        🟢 ACTIVE SESSION • {backend.format_section_label(current_session.get('section'))}
+                        🟢 ACTIVE SESSION • {esc(backend.format_section_label(current_session.get('section')))}
                     </div>
-                    <div style="font-size:18px; font-weight:700; color:#1E382B; margin-top:6px;">{current_session['subject_name']}</div>
-                    <div style="font-size:13px; color:#4E6355; margin-top:2px;">Topic: <i>{current_session.get('topic', 'Regular Lecture')}</i></div>
-                    <div style="font-size:12px; color:#69786E; margin-top:2px;">Faculty: {current_session.get('faculty_name', 'Instructor')} • Session ID: <code>{sess_id}</code></div>
+                    <div style="font-size:18px; font-weight:700; color:#1E382B; margin-top:6px;">{esc(current_session['subject_name'])}</div>
+                    <div style="font-size:13px; color:#4E6355; margin-top:2px;">Topic: <i>{esc(current_session.get('topic', 'Regular Lecture'))}</i></div>
+                    <div style="font-size:12px; color:#69786E; margin-top:2px;">Faculty: {esc(current_session.get('faculty_name', 'Instructor'))} • Session ID: <code>{esc(sess_id)}</code></div>
                 </div>
                 <div>
                     {'<span class="ae-metric-pill pill-green">✓ Attendance Marked Successfully!</span>' if already_marked else '<span class="ae-metric-pill pill-amber">Pending Verification</span>'}
@@ -226,7 +236,7 @@ with tab_checkin:
                     Your Academic Wi-Fi, 10s Dynamic QR token, subject enrollment, and Live Face Biometrics have been verified and recorded as <b>PRESENT</b>.
                 </p>
                 <div style="display:inline-block; background:#F1F7EE; padding:10px 20px; border-radius:12px; font-size:12px; color:#1E382B; font-weight:600;">
-                    Student: {name} ({roll_no}) &nbsp;•&nbsp; Course: {current_session['subject_name']}
+                    Student: {esc(name)} ({esc(roll_no)}) &nbsp;•&nbsp; Course: {esc(current_session['subject_name'])}
                 </div>
             </div>
             """)
@@ -278,8 +288,8 @@ with tab_checkin:
                 html(f"""
                 <div style="background:#E8F5E9; border:1px solid #C8E6C9; border-radius:14px; padding:12px 18px; display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
                     <div>
-                        <span style="font-weight:700; color:#2E7D32; font-size:14px;">✅ {wifi_res['campus_name']} Verified</span>
-                        <div style="font-size:11.5px; color:#4E6355;">{wifi_res['message']}</div>
+                        <span style="font-weight:700; color:#2E7D32; font-size:14px;">✅ {esc(wifi_res['campus_name'])} Verified</span>
+                        <div style="font-size:11.5px; color:#4E6355;">{esc(wifi_res['message'])}</div>
                     </div>
                     <span class="ae-metric-pill pill-green">STEP 1 COMPLETE</span>
                 </div>
@@ -464,19 +474,19 @@ with tab_subjects:
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
             <div>
                 <div style="font-size:11.5px; font-weight:700; color:#2C4D3B; text-transform:uppercase; letter-spacing:1.1px;">Student Academic Profile</div>
-                <div style="font-size:20px; font-weight:800; color:#1E382B; margin-top:2px;">{name} <span style="font-size:14px; font-weight:600; color:#4E6355;">({roll_no})</span></div>
+                <div style="font-size:20px; font-weight:800; color:#1E382B; margin-top:2px;">{esc(name)} <span style="font-size:14px; font-weight:600; color:#4E6355;">({esc(roll_no)})</span></div>
             </div>
             <div style="display:flex; flex-wrap:wrap; gap:8px;">
-                <span class="ae-metric-pill pill-sage">🏫 {branch}</span>
-                <span class="ae-metric-pill pill-sage">📅 {academic_year}</span>
-                <span class="ae-metric-pill pill-sage">📘 Semester {semester}</span>
-                <span class="ae-metric-pill pill-sage">🧩 Section {section}</span>
+                <span class="ae-metric-pill pill-sage">🏫 {esc(branch)}</span>
+                <span class="ae-metric-pill pill-sage">📅 {esc(academic_year)}</span>
+                <span class="ae-metric-pill pill-sage">📘 Semester {esc(semester)}</span>
+                <span class="ae-metric-pill pill-sage">🧩 Section {esc(section)}</span>
                 <span class="ae-metric-pill pill-blue">📚 {len(enrolled_subjects_stats)} Enrolled Subjects</span>
             </div>
         </div>
         <div style="font-size:12.5px; color:#4E6355; margin-top:8px;">
-            <b>Multidisciplinary Minor Stream:</b> {minor_disp} &nbsp;•&nbsp;
-            <b>Curriculum:</b> {student_prof.get('curriculum_version') or 'IIITNR-BTech-v1'}
+            <b>Multidisciplinary Minor Stream:</b> {esc(minor_disp)} &nbsp;•&nbsp;
+            <b>Curriculum:</b> {esc(student_prof.get('curriculum_version') or 'IIITNR-BTech-v1')}
         </div>
     </div>
     """)
@@ -493,6 +503,7 @@ with tab_subjects:
         """)
     with hdr_r:
         if st.button("🔄 Refresh Curriculum", type="secondary", use_container_width=True):
+            st.session_state.pop(sync_key, None)
             sync_out = backend.sync_student_curriculum_subjects(user_id)
             st.toast(f"Curriculum synced ({sync_out.get('total_compulsory_enrolled', 0)} subjects active).")
             st.rerun()
@@ -534,10 +545,10 @@ with tab_subjects:
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; flex-wrap:wrap; gap:10px;">
                     <div>
                         <span style="font-size:11.5px; font-weight:700; color:#2C4D3B; letter-spacing:0.6px;">
-                            {code_disp} • {cat_disp.upper()}{minor_tag}{credits_disp}{loc_str}
+                            {esc(code_disp)} • {esc(cat_disp.upper())}{esc(minor_tag)}{esc(credits_disp)}{esc(loc_str)}
                         </span>
-                        <div style="font-size:16.5px; font-weight:700; color:#1E382B; margin-top:2px;">{sub['subject_name']}</div>
-                        <div style="font-size:12px; color:#69786E; margin-top:1px;">{sub['academic_year']} {sub['branch']} • Semester {sub['semester']}</div>
+                        <div style="font-size:16.5px; font-weight:700; color:#1E382B; margin-top:2px;">{esc(sub['subject_name'])}</div>
+                        <div style="font-size:12px; color:#69786E; margin-top:1px;">{esc(sub['academic_year'])} {esc(sub['branch'])} • Semester {esc(sub['semester'])}</div>
                     </div>
                     <div style="text-align:right;">{right_html}</div>
                 </div>
@@ -672,14 +683,19 @@ with tab_subjects:
 # TAB 3: MY SUBJECT REQUESTS (STATUS & ADMIN FEEDBACK)
 # =========================================================================
 with tab_requests:
-    html("""
-    <div style="margin-bottom:16px;">
-        <h3 style="margin-bottom:4px; font-size:20px;">My Subject Requests</h3>
-        <p style="font-size:13.5px; color:#69786E; margin:0;">
-            Track your suggested subjects. Once verified by the Administrator, approved subjects automatically link to your profile.
-        </p>
-    </div>
-    """)
+    req_hdr_l, req_hdr_r = st.columns([3.5, 1])
+    with req_hdr_l:
+        html("""
+        <div style="margin-bottom:16px;">
+            <h3 style="margin-bottom:4px; font-size:20px;">My Subject Requests</h3>
+            <p style="font-size:13.5px; color:#69786E; margin:0;">
+                Track your suggested subjects. Once verified by the Administrator, approved subjects automatically link to your profile.
+            </p>
+        </div>
+        """)
+    with req_hdr_r:
+        if st.button("🔄 Refresh Status", key="stu_refresh_requests", use_container_width=True):
+            st.rerun()
 
     if not my_requests:
         st.info("You have not submitted any subject suggestions yet. Use 'Can't find your subject? Suggest a Subject' in the Subject Breakdown tab if a course is missing.")
@@ -700,11 +716,11 @@ with tab_requests:
                 border_col = "#DC2626"
 
             rej_html = (
-                f"<div style='margin-top:8px; padding:8px 12px; background:#FEF2F2; border-radius:8px; color:#991B1B; font-size:12.5px;'><b>Admin Rejection Reason:</b> {req['rejection_reason']}</div>"
+                f"<div style='margin-top:8px; padding:8px 12px; background:#FEF2F2; border-radius:8px; color:#991B1B; font-size:12.5px;'><b>Admin Rejection Reason:</b> {esc(req['rejection_reason'])}</div>"
                 if st_code == "REJECTED" and req.get("rejection_reason") else ""
             )
             linked_html = (
-                f"<div style='margin-top:6px; font-size:12px; color:#2E7D32;'><b>Linked Official Subject:</b> {req.get('approved_subject_code') or 'TBD'} — {req.get('approved_subject_name') or ''}</div>"
+                f"<div style='margin-top:6px; font-size:12px; color:#2E7D32;'><b>Linked Official Subject:</b> {esc(req.get('approved_subject_code') or 'TBD')} — {esc(req.get('approved_subject_name') or '')}</div>"
                 if st_code == "APPROVED" and req.get("approved_subject_name") else ""
             )
 
@@ -713,11 +729,11 @@ with tab_requests:
                 <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px;">
                     <div>
                         <div style="font-size:16px; font-weight:700; color:#1E382B;">
-                            {req['suggested_subject_name']}
-                            <span style="font-size:12px; color:#69786E;">({req.get('suggested_subject_code') or 'No code'} • {req.get('subject_type', 'Theory')})</span>
+                            {esc(req['suggested_subject_name'])}
+                            <span style="font-size:12px; color:#69786E;">({esc(req.get('suggested_subject_code') or 'No code')} • {esc(req.get('subject_type', 'Theory'))})</span>
                         </div>
                         <div style="font-size:12px; color:#69786E; margin-top:2px;">
-                            {req['academic_year']} {req['branch']} Sem {req['semester']} • Submitted: {str(req.get('created_at', ''))[:10]}
+                            {esc(req['academic_year'])} {esc(req['branch'])} Sem {esc(req['semester'])} • Submitted: {esc(str(req.get('created_at', ''))[:10])}
                         </div>
                         {linked_html}
                         {rej_html}
@@ -803,11 +819,11 @@ with tab_face_profile:
                 ● {'BIOMETRIC TEMPLATE ENROLLED' if enrolled else 'BIOMETRIC ENROLLMENT PENDING'}
             </div>
             <div style="font-size:14px; color:#1E382B; line-height:1.7;">
-                <b>Student:</b> {name} ({roll_no})<br>
-                <b>Model Version:</b> {face_status.get('model_version') or 'sface_2021dec_yunet_2023mar'}<br>
-                <b>Enrollment Samples Combined:</b> {face_status.get('sample_count', 0)} frames<br>
-                <b>Consent Status:</b> {face_status.get('consent_status', 'not_enrolled').replace('_', ' ').title()}<br>
-                <b>Last Enrolled:</b> {face_status.get('enrolled_at') or 'Never'}
+                <b>Student:</b> {esc(name)} ({esc(roll_no)})<br>
+                <b>Model Version:</b> {esc(face_status.get('model_version') or 'sface_2021dec_yunet_2023mar')}<br>
+                <b>Enrollment Samples Combined:</b> {int(face_status.get('sample_count', 0))} frames<br>
+                <b>Consent Status:</b> {esc(str(face_status.get('consent_status', 'not_enrolled')).replace('_', ' ').title())}<br>
+                <b>Last Enrolled:</b> {esc(face_status.get('enrolled_at') or 'Never')}
             </div>
         </div>
         """)

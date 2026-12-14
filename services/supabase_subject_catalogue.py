@@ -191,3 +191,102 @@ def set_active(client: Any, subject_id: str, is_active: bool) -> None:
                   .eq("id", subject_id).select("id"))
     if not result:
         raise SubjectCatalogueError("Subject not found or not visible to this account.")
+
+
+def get_subjects_by_ids(client: Any, subject_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+    """Fetches subject metadata keyed by subject ID for a set of IDs."""
+    wanted = {str(sid) for sid in (subject_ids or []) if sid}
+    if not wanted:
+        return {}
+    rows = _subjects(client)
+    return {str(row["id"]): row for row in rows if str(row.get("id")) in wanted}
+
+
+def seed_official_curriculum(client: Any) -> Dict[str, int]:
+    """Idempotently seeds official IIITNR branches, curriculum versions, minor streams, classes, and courses."""
+    import services.curriculum_data as curriculum_data
+
+    for br in curriculum_data.OFFICIAL_BRANCHES:
+        existing_br = _run(client.table("branches").select("code").eq("code", br["code"]))
+        if not existing_br:
+            _run(client.table("branches").insert({
+                "code": br["code"], "name": br["name"], "is_active": True,
+            }))
+
+    existing_cv = _run(client.table("curriculum_versions").select("version_code").eq("version_code", curriculum_data.CURRICULUM_VERSION))
+    if not existing_cv:
+        _run(client.table("curriculum_versions").insert({
+            "version_code": curriculum_data.CURRICULUM_VERSION,
+            "name": "IIIT Naya Raipur B.Tech Curriculum",
+            "effective_from": "2024",
+            "is_active": True,
+        }))
+
+    for ms_name in curriculum_data.MINOR_STREAMS:
+        existing_ms = _run(client.table("minor_streams").select("stream_name").eq("stream_name", ms_name))
+        if not existing_ms:
+            _run(client.table("minor_streams").insert({
+                "stream_name": ms_name,
+                "description": f"Multidisciplinary Minor in {ms_name} (5 courses across Sem 3–7)",
+                "is_active": True,
+            }))
+
+    existing_subs = _subjects(client)
+    existing_keys = {
+        (
+            str(r.get("subject_name") or "").strip().lower(),
+            str(r.get("academic_year") or ""),
+            str(r.get("branch") or ""),
+            str(r.get("semester") or ""),
+            str(r.get("minor_stream") or ""),
+            str(r.get("curriculum_version") or "IIITNR-BTech-v1"),
+        )
+        for r in existing_subs
+    }
+    class_cache: Dict[tuple, str] = {}
+    added = 0
+    for entry in curriculum_data.iter_curriculum_entries():
+        key = (
+            entry["subject_name"].strip().lower(),
+            entry["academic_year"],
+            entry["branch"],
+            str(entry["semester"]),
+            entry["minor_stream"] or "",
+            entry["curriculum_version"],
+        )
+        if key in existing_keys:
+            continue
+        ck = (entry["academic_year"], entry["branch"], str(entry["semester"]))
+        if ck not in class_cache:
+            class_cache[ck] = _class_id(client, ck[0], ck[1], ck[2])
+        cid = class_cache[ck]
+        cid_key = f"cls_{ck[0][0]}y_{ck[1].lower()}_s{ck[2]}"
+        sub_uid = f"curr_{uuid.uuid5(uuid.NAMESPACE_DNS, f'{key[0]}|{cid_key}|{key[4]}|{key[5]}').hex[:10]}"
+        legacy_code = f"TBD-{ck[1]}-{ck[2]}-{sub_uid[-6:].upper()}"
+        _run(client.table("subjects").insert({
+            "id": sub_uid,
+            "code": legacy_code,
+            "name": entry["subject_name"],
+            "faculty_name": "",
+            "department": ck[1],
+            "room": "",
+            "total_held": 0,
+            "subject_code": None,
+            "subject_name": entry["subject_name"],
+            "academic_class_id": cid,
+            "branch": ck[1],
+            "academic_year": ck[0],
+            "semester": ck[2],
+            "subject_type": entry["subject_type"],
+            "location": "",
+            "is_active": True,
+            "credits": entry["credits"],
+            "subject_category": entry["subject_category"],
+            "is_compulsory": bool(entry["is_compulsory"]),
+            "minor_stream": entry["minor_stream"],
+            "curriculum_version": entry["curriculum_version"],
+            "needs_admin_verification": bool(entry["needs_admin_verification"]),
+        }))
+        existing_keys.add(key)
+        added += 1
+    return {"added": added, "total": len(existing_keys)}

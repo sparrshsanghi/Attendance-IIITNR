@@ -12,7 +12,7 @@ from datetime import datetime
 import pandas as pd
 import streamlit as st
 
-from services.ui import apply_theme, hero, metric_card, sidebar, html
+from services.ui import apply_theme, esc, hero, metric_card, sidebar, html
 import backend
 
 st.set_page_config(
@@ -131,7 +131,7 @@ with tab_approvals:
     if not faculty_list:
         st.info("No faculty registrations match this filter.")
     else:
-        configured_secs = [] if demo_admin_mode else backend.get_configured_sections()
+        configured_secs = ["A", "B", "C"] if demo_admin_mode else backend.get_configured_sections()
         sec_choices = ["Optional (All Sections)"] + configured_secs
 
         for fac in faculty_list:
@@ -142,18 +142,20 @@ with tab_approvals:
                 html(f"""
                 <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
                     <div>
-                        <div style="font-size:16.5px; font-weight:800; color:#1E382B;">{fac['full_name']}
-                            <span style="font-size:12px; font-weight:600; color:#4E6355;">({fac['employee_id']})</span>
+                        <div style="font-size:16.5px; font-weight:800; color:#1E382B;">{esc(fac['full_name'])}
+                            <span style="font-size:12px; font-weight:600; color:#4E6355;">({esc(fac['employee_id'])})</span>
                         </div>
                         <div style="font-size:12.5px; color:#69786E; margin-top:2px;">
-                            📧 {fac['email']} • 📞 {fac.get('phone') or 'N/A'} • 🏛️ Dept: {fac['department']}
+                            📧 {esc(fac['email'])} • 📞 {esc(fac.get('phone') or 'N/A')} • 🏛️ Dept: {esc(fac['department'])}
                         </div>
                     </div>
-                    <span class="ae-metric-pill {pill_cls}">Account: {f_status}</span>
+                    <span class="ae-metric-pill {pill_cls}">Account: {esc(f_status)}</span>
                 </div>
                 """)
 
-                b_f1, b_f2, _ = st.columns([1, 1, 2])
+                assigns = fac.get("assignments", [])
+                pending_assigns = [a for a in assigns if str(a.get("approval_status") or "").upper() != "APPROVED"]
+                b_f1, b_f2, b_f3 = st.columns([1, 1, 1.4])
                 with b_f1:
                     if st.button("✅ Approve Account", key=f"app_fac_{fac['id']}", use_container_width=True, disabled=(f_status == "APPROVED")):
                         ok_a, msg_a = backend.admin_set_faculty_status(actor_role, fac["id"], "APPROVED")
@@ -170,8 +172,19 @@ with tab_approvals:
                             st.rerun()
                         else:
                             st.error(msg_r)
+                with b_f3:
+                    if pending_assigns and st.button("✅ Approve All Pending Subjects", key=f"app_all_asg_{fac['id']}", use_container_width=True):
+                        all_ok = True
+                        for pa in pending_assigns:
+                            ok_pa, msg_pa = backend.admin_set_assignment_status(actor_role, pa["id"], "APPROVED")
+                            if not ok_pa:
+                                st.error(msg_pa)
+                                all_ok = False
+                                break
+                        if all_ok:
+                            st.success(f"Approved {len(pending_assigns)} pending subject assignment(s)!")
+                            st.rerun()
 
-                assigns = fac.get("assignments", [])
                 if not assigns:
                     st.caption("No teaching assignments requested.")
                 else:
@@ -183,51 +196,49 @@ with tab_approvals:
                             f"- **{a.get('subject_code') or 'TBD'} — {a['subject_name']}** | "
                             f"{a['academic_year']} {a['branch']} Sem {a['semester']} | **{sec_disp}** | Status: `{a_stat}`"
                         )
-                        if backend.is_supabase_active():
-                            st.caption("Selected subjects are approved at registration. Faculty account approval is separate.")
-                        else:
-                            c_act1, c_act2 = st.columns([0.8, 0.8])
-                            with c_act1:
-                                if st.button("Approve", key=f"app_asg_{a['id']}", use_container_width=True, disabled=(a_stat == "APPROVED")):
-                                    ok_asg, msg_asg = backend.admin_set_assignment_status(actor_role, a["id"], "APPROVED")
-                                    if ok_asg:
-                                        st.success(msg_asg)
-                                        st.rerun()
-                                    else:
-                                        st.error(msg_asg)
-                            with c_act2:
-                                if st.button("Reject", key=f"rej_asg_{a['id']}", use_container_width=True, disabled=(a_stat == "REJECTED")):
-                                    ok_asg, msg_asg = backend.admin_set_assignment_status(actor_role, a["id"], "REJECTED")
-                                    if ok_asg:
-                                        st.warning(msg_asg)
-                                        st.rerun()
-                                    else:
-                                        st.error(msg_asg)
-
-                            with st.expander(f"✏️ Edit Assignment ({a.get('subject_code') or 'TBD'} — {sec_disp})"):
-                                active_branches = backend.get_active_branch_codes()
-                                e_yr = st.selectbox("Academic Year", backend.ACADEMIC_YEARS, index=backend.ACADEMIC_YEARS.index(a["academic_year"]), key=f"eyr_{a['id']}")
-                                e_br = st.selectbox("Branch", active_branches, index=active_branches.index(a["branch"]) if a["branch"] in active_branches else 0, key=f"ebr_{a['id']}")
-                                valid_sems = backend.YEAR_TO_SEMESTERS[e_yr]
-                                sem_idx = valid_sems.index(a["semester"]) if a["semester"] in valid_sems else 0
-                                e_sem = st.selectbox("Semester", valid_sems, index=sem_idx, key=f"esem_{a['id']}")
-                                cur_sec_lbl = a["section"] if a["section"] in configured_secs else "Optional (All Sections)"
-                                e_sec = st.selectbox("Section (Optional)", sec_choices, index=sec_choices.index(cur_sec_lbl), key=f"esec_{a['id']}")
-                                avail_subs = backend.get_subjects_for_class(e_yr, e_br, e_sem, active_only=True, include_minor_courses=True)
-                                if avail_subs:
-                                    s_map = {f"{s.get('subject_code') or 'TBD'} — {s['subject_name']}": s["id"] for s in avail_subs}
-                                    e_sub_lbl = st.selectbox("Subject", list(s_map.keys()), key=f"esub_{a['id']}")
-                                    if st.button("💾 Save Assignment Changes", key=f"esave_{a['id']}"):
-                                        ok_e, msg_e = backend.admin_edit_assignment(
-                                            actor_role, a["id"], e_yr, e_br, e_sem, s_map[e_sub_lbl], backend.normalize_section(e_sec)
-                                        )
-                                        if ok_e:
-                                            st.success(msg_e)
-                                            st.rerun()
-                                        else:
-                                            st.error(msg_e)
+                        c_act1, c_act2 = st.columns([0.8, 0.8])
+                        with c_act1:
+                            if st.button("Approve", key=f"app_asg_{a['id']}", use_container_width=True, disabled=(a_stat == "APPROVED")):
+                                ok_asg, msg_asg = backend.admin_set_assignment_status(actor_role, a["id"], "APPROVED")
+                                if ok_asg:
+                                    st.success(msg_asg)
+                                    st.rerun()
                                 else:
-                                    st.warning("No active official subjects exist for that class combination.")
+                                    st.error(msg_asg)
+                        with c_act2:
+                            if st.button("Reject", key=f"rej_asg_{a['id']}", use_container_width=True, disabled=(a_stat == "REJECTED")):
+                                ok_asg, msg_asg = backend.admin_set_assignment_status(actor_role, a["id"], "REJECTED")
+                                if ok_asg:
+                                    st.warning(msg_asg)
+                                    st.rerun()
+                                else:
+                                    st.error(msg_asg)
+
+                        with st.expander(f"✏️ Edit Assignment ({a.get('subject_code') or 'TBD'} — {sec_disp})"):
+                            active_branches = backend.get_active_branch_codes()
+                            yr_val = a.get("academic_year") if a.get("academic_year") in backend.ACADEMIC_YEARS else backend.ACADEMIC_YEARS[0]
+                            e_yr = st.selectbox("Academic Year", backend.ACADEMIC_YEARS, index=backend.ACADEMIC_YEARS.index(yr_val), key=f"eyr_{a['id']}")
+                            e_br = st.selectbox("Branch", active_branches, index=active_branches.index(a["branch"]) if a.get("branch") in active_branches else 0, key=f"ebr_{a['id']}")
+                            valid_sems = backend.YEAR_TO_SEMESTERS[e_yr]
+                            sem_idx = valid_sems.index(str(a.get("semester"))) if str(a.get("semester")) in valid_sems else 0
+                            e_sem = st.selectbox("Semester", valid_sems, index=sem_idx, key=f"esem_{a['id']}")
+                            cur_sec_lbl = a.get("section") if a.get("section") in configured_secs else "Optional (All Sections)"
+                            e_sec = st.selectbox("Section (Optional)", sec_choices, index=sec_choices.index(cur_sec_lbl), key=f"esec_{a['id']}")
+                            avail_subs = backend.get_subjects_for_class(e_yr, e_br, e_sem, active_only=True, include_minor_courses=True)
+                            if avail_subs:
+                                s_map = {f"{s.get('subject_code') or 'TBD'} — {s['subject_name']}": s["id"] for s in avail_subs}
+                                e_sub_lbl = st.selectbox("Subject", list(s_map.keys()), key=f"esub_{a['id']}")
+                                if st.button("💾 Save Assignment Changes", key=f"esave_{a['id']}"):
+                                    ok_e, msg_e = backend.admin_edit_assignment(
+                                        actor_role, a["id"], e_yr, e_br, e_sem, s_map[e_sub_lbl], backend.normalize_section(e_sec)
+                                    )
+                                    if ok_e:
+                                        st.success(msg_e)
+                                        st.rerun()
+                                    else:
+                                        st.error(msg_e)
+                            else:
+                                st.warning("No active official subjects exist for that class combination.")
 
 if demo_admin_mode:
     st.stop()
@@ -248,6 +259,17 @@ with tab_catalog:
     active_branches = backend.get_active_branch_codes()
     cur_versions = [v["version_code"] for v in backend.get_curriculum_versions(active_only=True)] or ["IIITNR-BTech-v1"]
     minor_streams_all = [m["stream_name"] for m in backend.get_minor_streams(active_only=True)]
+
+    if backend.is_supabase_active() and not all_subjects:
+        st.warning("No official curriculum subjects were found in Supabase yet.")
+        if st.button("🌱 Seed Official IIITNR Curriculum to Supabase", type="primary"):
+            with st.spinner("Seeding official IIITNR curriculum courses to Supabase..."):
+                ok_seed, seed_msg = backend.admin_seed_official_curriculum(actor_role)
+            if ok_seed:
+                st.success(seed_msg)
+                st.rerun()
+            else:
+                st.error(seed_msg)
 
     c_add_sub, c_sec_mgr = st.columns([1.45, 1], gap="large")
 
@@ -560,7 +582,7 @@ with tab_requests:
     with rf1:
         rq_status = st.selectbox("Status:", ["PENDING", "APPROVED", "REJECTED", "All"], key="rq_f_stat")
     with rf2:
-        rq_br = st.selectbox("Branch:", ["All"] + backend.BRANCHES, key="rq_f_br")
+        rq_br = st.selectbox("Branch:", ["All"] + active_branches, key="rq_f_br")
     with rf3:
         rq_yr = st.selectbox("Academic Year:", ["All"] + backend.ACADEMIC_YEARS, key="rq_f_yr")
     with rf4:
@@ -605,15 +627,15 @@ with tab_requests:
                     <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
                         <div>
                             <div style="font-size:15.5px; font-weight:800; color:#1E382B;">
-                                {req['suggested_subject_name']}
-                                <span style="font-size:12px; color:#4E6355;">({req.get('suggested_subject_code') or 'No code'} • {req.get('subject_type', 'Theory')})</span>
+                                {esc(req['suggested_subject_name'])}
+                                <span style="font-size:12px; color:#4E6355;">({esc(req.get('suggested_subject_code') or 'No code')} • {esc(req.get('subject_type', 'Theory'))})</span>
                             </div>
                             <div style="font-size:12.5px; color:#69786E;">
-                                Requested by <b>{req['student_name']}</b> ({req['roll_number']}) •
-                                {req['academic_year']} <b>{req['branch']}</b> Sem {req['semester']} ({backend.format_section_label(req.get('section'))})
+                                Requested by <b>{esc(req['student_name'])}</b> ({esc(req['roll_number'])}) •
+                                {esc(req['academic_year'])} <b>{esc(req['branch'])}</b> Sem {esc(req['semester'])} ({esc(backend.format_section_label(req.get('section')))})
                             </div>
                             <div style="font-size:12px; color:#4E6355; margin-top:2px;">
-                                Notes: <i>{req.get('additional_information') or 'None'}</i>
+                                Notes: <i>{esc(req.get('additional_information') or 'None')}</i>
                             </div>
                         </div>
                         <span class="ae-metric-pill pill-amber">PENDING</span>

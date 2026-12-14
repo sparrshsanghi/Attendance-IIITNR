@@ -90,6 +90,48 @@ class _Rpc:
         if self.client.fail:
             raise RuntimeError("simulated remote failure")
         self.client.rpc_calls.append((self.name, self.params))
+        if self.name == "save_student_electives_and_minor":
+            stu = next(s for s in self.client.tables["students"] if s["id"] == self.params["p_student_id"])
+            stu["selected_minor_stream"] = self.params.get("p_minor_stream")
+            for sid in (self.params.get("p_optional_subject_ids") or []):
+                if not any(ss["student_id"] == stu["id"] and ss["subject_id"] == sid for ss in self.client.tables["student_subjects"]):
+                    self.client.tables["student_subjects"].append({
+                        "id": f"ss_{len(self.client.tables['student_subjects']) + 1}",
+                        "student_id": stu["id"], "subject_id": sid,
+                        "academic_class_id": "class-1", "approval_status": "APPROVED",
+                    })
+            return _Response({"saved_optional_count": len(self.params.get("p_optional_subject_ids") or [])})
+        if self.name == "update_student_academic_class":
+            stu = next(s for s in self.client.tables["students"] if s["id"] == self.params["p_student_id"])
+            stu["branch"] = self.params["p_branch"]
+            stu["semester"] = self.params["p_semester"]
+            stu["section"] = self.params["p_section"]
+            stu["academic_year"] = self.params.get("p_academic_year") or "1st Year"
+            return _Response({"academic_class_id": "class-1", "enrolled_count": 1})
+        if self.name == "admin_approve_subject_request_new":
+            req = next(r for r in self.client.tables["subject_requests"] if r["id"] == self.params["p_request_id"])
+            new_sid = "sub_req_new_1"
+            self.client.tables["subjects"].append({
+                "id": new_sid, "code": self.params.get("p_subject_code") or "CS999",
+                "name": self.params.get("p_subject_name") or req["suggested_subject_name"],
+                "subject_code": self.params.get("p_subject_code") or "CS999",
+                "subject_name": self.params.get("p_subject_name") or req["suggested_subject_name"],
+                "academic_class_id": "class-1", "academic_year": req["academic_year"],
+                "branch": req["branch"], "semester": req["semester"], "is_active": True,
+                "is_compulsory": False, "curriculum_version": "IIITNR-BTech-v1",
+                "subject_type": self.params.get("p_subject_type") or "Theory",
+            })
+            self.client.tables["student_subjects"].append({
+                "id": f"ss_{len(self.client.tables['student_subjects']) + 1}",
+                "student_id": req["student_id"], "subject_id": new_sid,
+                "academic_class_id": "class-1", "approval_status": "APPROVED",
+            })
+            req["status"] = "APPROVED"
+            req["approved_subject_id"] = new_sid
+            self.client.rpc_results["get_my_subject_attendance_totals"].append({
+                "subject_id": new_sid, "total_held": 0, "attended": 0,
+            })
+            return _Response(new_sid)
         return _Response(self.client.rpc_results.get(self.name, 0))
 
 
@@ -163,17 +205,50 @@ class SupabaseStudentSubjectWorkflowTests(unittest.TestCase):
         self.assertEqual(repeated["synced_added"], 0)
         self.assertEqual(repeated["total_compulsory_enrolled"], 1)
 
-    def test_optional_selection_and_class_change_fail_closed_without_remote_capability(self):
-        client = _Client()
+    def test_optional_selection_and_class_change_work_in_supabase_and_fail_closed_when_unauthenticated(self):
+        # 1. Unauthenticated / missing client fails closed without touching SQLite
         with patch.object(backend, "is_supabase_active", return_value=True), \
-             patch.object(backend, "get_db_connection", side_effect=AssertionError("SQLite fallback")):
+             patch.object(backend, "get_db_connection", side_effect=AssertionError("SQLite fallback")), \
+             patch.object(backend.st, "session_state", {}):
             ok, message = backend.save_student_electives_and_minor("student-1", ["sub-2"])
             self.assertFalse(ok)
-            self.assertIn("atomic", message)
+            self.assertIn("Supabase", message)
             ok, message = backend.update_student_academic_class("student-1", "CSE", "2", "A")
             self.assertFalse(ok)
-            self.assertIn("transaction", message)
-        self.assertEqual(len(client.tables["student_subjects"]), 1)
+            self.assertIn("Supabase", message)
+
+        # 2. Authenticated Supabase RPCs update electives/minor, academic class, and approved subject requests
+        client = _Client()
+        client.tables["subjects"].append({
+            "id": "sub-2", "code": "CS199", "name": "Quantum Elective",
+            "subject_code": "CS199", "subject_name": "Quantum Elective",
+            "academic_class_id": "class-1", "academic_year": "1st Year",
+            "branch": "CSE", "semester": "1", "is_active": True,
+            "is_compulsory": False, "curriculum_version": "IIITNR-BTech-v1",
+            "subject_type": "Elective", "subject_category": "Elective",
+        })
+        with patch.object(backend, "get_db_connection", side_effect=AssertionError("SQLite fallback")):
+            ok_e, msg_e = self._invoke(client, backend.save_student_electives_and_minor, "student-1", ["sub-2"])
+            self.assertTrue(ok_e, msg_e)
+            self.assertTrue(any(ss["subject_id"] == "sub-2" for ss in client.tables["student_subjects"]))
+
+            ok_c, msg_c = self._invoke(client, backend.update_student_academic_class, "student-1", "CSE", "1", "B")
+            self.assertTrue(ok_c, msg_c)
+            self.assertEqual(client.tables["students"][0]["section"], "B")
+
+            ok_rq, req_id, _ = self._invoke(
+                client, backend.submit_subject_request, "student-1", "Edge AI", "CS999", "Theory",
+                "CSE", "1st Year", "1", "B", "Requested elective",
+            )
+            self.assertTrue(ok_rq)
+            ok_app, new_sid, app_msg = self._invoke(
+                client, backend.admin_approve_request_as_new_subject, "admin", req_id, "CS999", "Edge AI",
+            )
+            self.assertTrue(ok_app, app_msg)
+            enrolled_after = self._invoke(client, backend.get_student_enrolled_subjects_with_stats, "student-1")
+            self.assertIn(new_sid, [s["id"] for s in enrolled_after])
+            edge_sub = next(s for s in enrolled_after if s["id"] == new_sid)
+            self.assertEqual(edge_sub["subject_name"], "Edge AI")
 
     def test_subject_request_submission_and_history_use_supabase(self):
         client = _Client()

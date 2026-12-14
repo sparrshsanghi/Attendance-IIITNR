@@ -9,6 +9,7 @@ and gateway validation against administrator-configured rules.
 """
 
 import ipaddress
+import os
 import socket
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -20,44 +21,51 @@ DEFAULT_ALLOWED_GATEWAYS = "10.0.0.1,172.16.0.1,192.168.1.1,localhost"
 def get_server_observed_client_ip() -> Tuple[str, str]:
     """
     Extracts the client's IP address server-side from Streamlit request context.
-    Returns (ip_str, source_label).
+    Returns (ip_str, source_label). Fails closed when an HTTP context has no valid IP.
     """
+    in_http_request = False
     try:
         import streamlit as st
         if hasattr(st, "context"):
-            headers = getattr(st.context, "headers", None) or {}
-            # Prefer reverse-proxy headers if present
-            for h_name in ("X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP", "True-Client-IP"):
-                # Case-insensitive lookup
-                for k, v in dict(headers).items():
-                    if k.lower() == h_name.lower() and v:
-                        candidate = str(v).split(",")[0].strip()
-                        if _is_valid_ip(candidate):
-                            return candidate, f"header:{h_name}"
+            headers = dict(getattr(st.context, "headers", None) or {})
+            if headers:
+                in_http_request = True
+            trust_proxy = os.environ.get("ATTENDEASE_TRUST_PROXY_HEADERS", "1").strip() != "0"
+            if trust_proxy:
+                # Prefer reverse-proxy headers if configured as behind a trusted proxy
+                for h_name in ("X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP", "True-Client-IP"):
+                    for k, v in headers.items():
+                        if k.lower() == h_name.lower() and v:
+                            candidate = str(v).split(",")[0].strip()
+                            if _is_valid_ip(candidate):
+                                return candidate, f"header:{h_name}"
 
             ctx_ip = getattr(st.context, "ip_address", None)
             if ctx_ip and _is_valid_ip(str(ctx_ip)):
                 return str(ctx_ip).strip(), "st.context.ip_address"
 
-            # Localhost browser fallback when running on same campus host via Host header
+            # Localhost browser fallback ONLY when Host header explicitly targets localhost/127.0.0.1
             host_hdr = ""
-            for k, v in dict(headers).items():
+            for k, v in headers.items():
                 if k.lower() == "host":
-                    host_hdr = str(v)
+                    host_hdr = str(v).lower().strip()
                     break
-            if host_hdr.startswith("localhost") or host_hdr.startswith("127.0.0.1"):
+            if host_hdr.startswith(("localhost", "127.0.0.1", "[::1]")):
                 return "127.0.0.1", "local_host_loopback"
     except Exception:
         pass
 
-    # Fallback when called outside Streamlit HTTP session (e.g. CLI tests)
+    if in_http_request:
+        return "", "unavailable"
+
+    # Non-HTTP CLI/test execution fallback
     try:
         hostname_ip = socket.gethostbyname(socket.gethostname())
         if _is_valid_ip(hostname_ip):
             return hostname_ip, "local_socket"
     except Exception:
         pass
-    return "127.0.0.1", "loopback_fallback"
+    return "", "unavailable"
 
 
 def _is_valid_ip(ip_str: str) -> bool:

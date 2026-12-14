@@ -6,7 +6,7 @@ and redirects to Biometric Face Enrollment.
 """
 
 import streamlit as st
-from services.ui import apply_theme, hero, html
+from services.ui import apply_theme, esc, hero, html
 import backend
 
 st.set_page_config(
@@ -75,14 +75,14 @@ with col_form:
             pill_items = "".join(
                 f"<span style='display:inline-flex; align-items:center; gap:6px; background:#EBF2E9; color:#1E382B; "
                 f"border:1px solid #C8DAC4; border-radius:100px; padding:4px 11px; font-size:12px; font-weight:600; margin:3px 4px 3px 0;'>"
-                f"{sub['subject_name']}"
-                f"<span style='font-size:10.5px; color:#4E6355;'>({sub.get('subject_code') or 'TBD'})</span></span>"
+                f"{esc(sub['subject_name'])}"
+                f"<span style='font-size:10.5px; color:#4E6355;'>({esc(sub.get('subject_code') or 'TBD')})</span></span>"
                 for sub in compulsory_subs
             )
             html(f"""
             <div style="background:#F8FBF7; border:1px solid #D8E4D5; border-radius:14px; padding:12px 14px; margin-bottom:10px;">
                 <div style="font-size:12px; font-weight:700; color:#2C4D3B; margin-bottom:6px;">
-                    {len(compulsory_subs)} Compulsory Course(s) for {acad_year} {branch} • Semester {semester}:
+                    {len(compulsory_subs)} Compulsory Course(s) for {esc(acad_year)} {esc(branch)} • Semester {esc(semester)}:
                 </div>
                 <div>{pill_items}</div>
             </div>
